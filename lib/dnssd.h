@@ -49,6 +49,15 @@ DNSSD_API void dnssd_set_airplay_features(dnssd_t *dnssd, int bit, int val);
 DNSSD_API uint64_t dnssd_get_airplay_features(dnssd_t *dnssd);
 DNSSD_API void dnssd_set_pk(dnssd_t *dnssd, char * pk_str);
 
+/* External DNS-SD libraries (Avahi compat, Bonjour) hand each registered
+   service a socket that must be serviced with DNSServiceProcessResult()
+   whenever it is readable, otherwise the daemon connection backs up and the
+   registration can be dropped.  Returns -1 when there is nothing to service. */
+#define DNSSD_SERVICE_RAOP     0
+#define DNSSD_SERVICE_AIRPLAY  1
+DNSSD_API int dnssd_get_service_fd(dnssd_t *dnssd, int service);
+DNSSD_API int dnssd_process_service(dnssd_t *dnssd, int service);
+
 DNSSD_API void dnssd_destroy(dnssd_t *dnssd);
 
 #ifdef __cplusplus

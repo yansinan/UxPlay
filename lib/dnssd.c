@@ -101,6 +101,8 @@ typedef DNSServiceErrorType (DNSSD_STDCALL *DNSServiceRegister_t)
                 void                                *context
         );
 typedef void (DNSSD_STDCALL *DNSServiceRefDeallocate_t)(DNSServiceRef sdRef);
+typedef int (DNSSD_STDCALL *DNSServiceRefSockFD_t)(DNSServiceRef sdRef);
+typedef DNSServiceErrorType (DNSSD_STDCALL *DNSServiceProcessResult_t)(DNSServiceRef sdRef);
 typedef void (DNSSD_STDCALL *TXTRecordCreate_t)
         (
                 TXTRecordRef     *txtRecord,
@@ -128,6 +130,8 @@ struct dnssd_s {
 
     DNSServiceRegister_t       DNSServiceRegister;
     DNSServiceRefDeallocate_t  DNSServiceRefDeallocate;
+    DNSServiceRefSockFD_t      DNSServiceRefSockFD;
+    DNSServiceProcessResult_t  DNSServiceProcessResult;
     TXTRecordCreate_t          TXTRecordCreate;
     TXTRecordSetValue_t        TXTRecordSetValue;
     TXTRecordGetLength_t       TXTRecordGetLength;
@@ -154,6 +158,14 @@ struct dnssd_s {
     unsigned char pin_pw;
 };
 
+/* Dummy callback so Avahi compat layer delivers registration replies */
+static void DNSSD_STDCALL
+dnssd_register_dummy_callback(DNSServiceRef sdRef, DNSServiceFlags flags, DNSServiceErrorType errorCode,
+                              const char *name, const char *regtype, const char *domain, void *context)
+{
+    (void)sdRef; (void)flags; (void)errorCode; (void)name;
+    (void)regtype; (void)domain; (void)context;
+}
 
 
 dnssd_t *
@@ -200,6 +212,8 @@ dnssd_init(const char* name, int name_len, const char* hw_addr, int hw_addr_len,
 	}
 	dnssd->DNSServiceRegister = (DNSServiceRegister_t)GetProcAddress(dnssd->module, "DNSServiceRegister");
 	dnssd->DNSServiceRefDeallocate = (DNSServiceRefDeallocate_t)GetProcAddress(dnssd->module, "DNSServiceRefDeallocate");
+	dnssd->DNSServiceRefSockFD = (DNSServiceRefSockFD_t)GetProcAddress(dnssd->module, "DNSServiceRefSockFD");
+	dnssd->DNSServiceProcessResult = (DNSServiceProcessResult_t)GetProcAddress(dnssd->module, "DNSServiceProcessResult");
 	dnssd->TXTRecordCreate = (TXTRecordCreate_t)GetProcAddress(dnssd->module, "TXTRecordCreate");
 	dnssd->TXTRecordSetValue = (TXTRecordSetValue_t)GetProcAddress(dnssd->module, "TXTRecordSetValue");
 	dnssd->TXTRecordGetLength = (TXTRecordGetLength_t)GetProcAddress(dnssd->module, "TXTRecordGetLength");
@@ -223,6 +237,8 @@ dnssd_init(const char* name, int name_len, const char* hw_addr, int hw_addr_len,
 	}
 	dnssd->DNSServiceRegister = (DNSServiceRegister_t)dlsym(dnssd->module, "DNSServiceRegister");
 	dnssd->DNSServiceRefDeallocate = (DNSServiceRefDeallocate_t)dlsym(dnssd->module, "DNSServiceRefDeallocate");
+	dnssd->DNSServiceRefSockFD = (DNSServiceRefSockFD_t)dlsym(dnssd->module, "DNSServiceRefSockFD");
+	dnssd->DNSServiceProcessResult = (DNSServiceProcessResult_t)dlsym(dnssd->module, "DNSServiceProcessResult");
 	dnssd->TXTRecordCreate = (TXTRecordCreate_t)dlsym(dnssd->module, "TXTRecordCreate");
 	dnssd->TXTRecordSetValue = (TXTRecordSetValue_t)dlsym(dnssd->module, "TXTRecordSetValue");
 	dnssd->TXTRecordGetLength = (TXTRecordGetLength_t)dlsym(dnssd->module, "TXTRecordGetLength");
@@ -240,6 +256,8 @@ dnssd_init(const char* name, int name_len, const char* hw_addr, int hw_addr_len,
 #else
     dnssd->DNSServiceRegister = &DNSServiceRegister;
     dnssd->DNSServiceRefDeallocate = &DNSServiceRefDeallocate;
+    dnssd->DNSServiceRefSockFD = &DNSServiceRefSockFD;
+    dnssd->DNSServiceProcessResult = &DNSServiceProcessResult;
     dnssd->TXTRecordCreate = &TXTRecordCreate;
     dnssd->TXTRecordSetValue = &TXTRecordSetValue;
     dnssd->TXTRecordGetLength = &TXTRecordGetLength;
@@ -351,7 +369,7 @@ dnssd_register_raop(dnssd_t *dnssd, unsigned short port)
                                                           htons(port),
                                                           dnssd->TXTRecordGetLength(&dnssd->raop_record),
                                                           dnssd->TXTRecordGetBytesPtr(&dnssd->raop_record),
-                                                          NULL, NULL);
+                                                          dnssd_register_dummy_callback, NULL);
 
     return (int) retval;   /* error codes are listed in Apple's dns_sd.h */
 }
@@ -404,7 +422,7 @@ dnssd_register_airplay(dnssd_t *dnssd, unsigned short port)
                                                            htons(port),
                                                            dnssd->TXTRecordGetLength(&dnssd->airplay_record),
                                                            dnssd->TXTRecordGetBytesPtr(&dnssd->airplay_record),
-                                                           NULL, NULL);
+                                                           dnssd_register_dummy_callback, NULL);
 
     return (int) retval;   /* error codes are listed in Apple's dns_sd.h */
 }
@@ -477,6 +495,44 @@ dnssd_unregister_airplay(dnssd_t *dnssd)
         free(dnssd->name);
         free(dnssd->hw_addr);
     }
+}
+
+static DNSServiceRef
+dnssd_service_ref(dnssd_t *dnssd, int service)
+{
+    switch (service) {
+    case DNSSD_SERVICE_RAOP:    return dnssd->raop_service;
+    case DNSSD_SERVICE_AIRPLAY: return dnssd->airplay_service;
+    default:                    return NULL;
+    }
+}
+
+int
+dnssd_get_service_fd(dnssd_t *dnssd, int service)
+{
+    DNSServiceRef ref;
+    if (!dnssd || !dnssd->DNSServiceRefSockFD || !dnssd->DNSServiceProcessResult) {
+        return -1;
+    }
+    ref = dnssd_service_ref(dnssd, service);
+    if (!ref) {
+        return -1;
+    }
+    return dnssd->DNSServiceRefSockFD(ref);
+}
+
+int
+dnssd_process_service(dnssd_t *dnssd, int service)
+{
+    DNSServiceRef ref;
+    if (!dnssd || !dnssd->DNSServiceProcessResult) {
+        return -1;
+    }
+    ref = dnssd_service_ref(dnssd, service);
+    if (!ref) {
+        return -1;
+    }
+    return (int) dnssd->DNSServiceProcessResult(ref);
 }
 
 uint64_t dnssd_get_airplay_features(dnssd_t *dnssd) {
