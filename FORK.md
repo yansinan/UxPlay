@@ -33,7 +33,7 @@ Our backport:
 ```bash
 git clone -b stable/1.73.7-dnssd https://github.com/yansinan/UxPlay.git
 cd UxPlay
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNO_MARCH_NATIVE=ON
 cmake --build build -j2
 sudo install -m0755 build/uxplay /usr/local/bin/uxplay
 ```
@@ -44,11 +44,11 @@ libdbus-1-dev libx11-dev`.
 
 ### Deployment
 
-- `/usr/bin/uxplay` (Debian package) is left untouched; launchers use
-  `/usr/local/bin/uxplay`.
+- `/usr/bin/uxplay` (Debian package) is left untouched.
 - 10moons: `~/uxplay-loop.sh` launches `/usr/local/bin/uxplay`.
-- x1tablet / helix: `~/Scripts/uxplay-watchdog.sh` launches
-  `/usr/local/bin/uxplay`.
+- helix: `~/Scripts/uxplay-watchdog.sh` launches `/usr/local/bin/uxplay`.
+- x1tablet: `~/Scripts/uxplay-watchdog.sh` launches `~/.local/bin/uxplay`
+  (its `/usr/local/bin` is not writable by dr).
 
 ### Verification
 
