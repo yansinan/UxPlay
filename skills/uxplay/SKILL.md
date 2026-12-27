@@ -43,10 +43,10 @@ sudo apt install uxplay
 - 构建与安装（Debian 13 依赖：cmake g++ pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libplist-dev libavahi-compat-libdnssd-dev libdbus-1-dev libx11-dev）：
   ```bash
   git clone -b stable/1.73.7-dnssd https://github.com/yansinan/UxPlay.git
-  cd UxPlay && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j2
-  sudo install -m0755 build/uxplay /usr/local/bin/uxplay
+  cd UxPlay && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNO_MARCH_NATIVE=ON && cmake --build build -j2
+  sudo install -m0755 build/uxplay /usr/local/bin/uxplay   # 跨主机分发时保留 NO_MARCH_NATIVE
   ```
-  系统包 `/usr/bin/uxplay` 保持原样；把实际启动脚本（10moons `~/uxplay-loop.sh`；x1tablet/helix `~/Scripts/uxplay-watchdog.sh`）指向 `/usr/local/bin/uxplay`。
+  系统包 `/usr/bin/uxplay` 保持原样；10moons 用 `/usr/local/bin/uxplay`，helix 用 `/usr/local/bin/uxplay`，x1tablet 的 `/usr/local/bin` 对 dr 不可写，因此用 `~/.local/bin/uxplay`（`~/Scripts/uxplay-watchdog.sh` 已指向它）。
 - 验收：
   1. `curl -H 'CSeq: 1' http://<host>:<port>/server-info` 返回 200；
   2. 另一台同 LAN 主机做 mDNS 查询能看到 `_airplay._tcp`/`_raop._tcp`；
